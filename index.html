@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>To-Do • Minimal</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,700&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background:#eee5d8; color:#1b1b1b; font-family: "Inter", sans-serif; }
+    .display { font-family: "Fraunces", serif; font-weight: 700; }
+
+    .wrap { min-height:100vh; display:flex; justify-content:center; align-items:center; padding: 2rem; }
+
+    /* --- Caja con efecto liquid glass --- */
+    .card{
+      position: relative; overflow: hidden;
+      width: 100%; max-width: 780px;
+      background: rgba(255,255,255,.2);
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-radius: 22px;
+      border: 1px solid rgba(255,255,255,.3);
+      box-shadow: 0 20px 50px rgba(0,0,0,.15);
+      padding: 2rem;
+
+      /* vars para la “gota” */
+      --x: 50%;
+      --y: 50%;
+    }
+    /* halo líquido (gota) */
+    .card::before{
+      content:"";
+      position:absolute; left:var(--x); top:var(--y);
+      width:14rem; height:14rem; border-radius:50%;
+      transform: translate(-50%,-50%) scale(0);
+      background:
+        radial-gradient(circle at center,
+          rgba(255,255,255,.55),
+          rgba(255,255,255,.18) 60%,
+          rgba(255,255,255,0) 70%);
+      filter: blur(14px);
+      pointer-events:none;
+      opacity:.7;
+      transition: transform .65s cubic-bezier(.2,.8,.2,1), opacity .65s;
+    }
+    .card.ripple::before{ transform: translate(-50%,-50%) scale(1); opacity:0; }
+
+    /* wobble sutil */
+    @keyframes bobble {
+      0%{ transform: translateY(0) scale(1); }
+      25%{ transform: translateY(-2px) scale(1.01); }
+      55%{ transform: translateY(1px) scale(.998); }
+      100%{ transform: translateY(0) scale(1); }
+    }
+    .card.bobble { animation: bobble .48s cubic-bezier(.2,.8,.2,1); }
+
+    button { cursor:pointer; }
+    .title { font-size: clamp(34px, 7vw, 72px); line-height: .95; }
+    .subtitle { margin-top:.25rem; color:#6b6b6b; font-size:14px; }
+
+    .new { display:flex; gap:.75rem; margin:1rem 0 1.25rem; }
+    .input {
+      flex:1; padding: .95rem 1.1rem;
+      border-radius: 999px; border: 1px solid rgba(0,0,0,.12); background:#fff;
+      transition: box-shadow .2s ease, border-color .2s ease;
+    }
+    .input:focus { box-shadow: 0 0 0 6px rgba(0,0,0,.05); border-color:#000; }
+    .btn { padding: .9rem 1.15rem; border-radius: 999px; border:1px solid #000; background:#000; color:#fff; }
+
+    .list { list-style:none; padding:0; margin:0; }
+    .empty { text-align:center; color:#6b6b6b; padding:1.25rem 0 1.5rem; }
+    .item { display:grid; grid-template-columns:28px 1fr auto; align-items:center; gap:.75rem; padding:.6rem .25rem; border-bottom:1px dashed rgba(0,0,0,.12) }
+    .item:last-child{ border-bottom:none; }
+    .check { appearance:none; width:20px; height:20px; border:1.5px solid #222; border-radius:6px; display:grid; place-items:center; background:#fff; }
+    .check:checked { background:#111; }
+    .check:checked::after{ content:""; width:10px; height:10px; background:#fff; border-radius:3px; }
+    .label { font-size:18px; }
+    .item.done .label{ color:#6b6b6b; text-decoration:line-through; }
+
+    .pill { padding:.5rem .9rem; border-radius:999px; border:1px solid rgba(0,0,0,.2); background:#fff; font-size:14px; }
+    .foot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.5rem; margin-top:1.25rem; padding-top:1rem; border-top:1px solid rgba(0,0,0,.08) }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="card" id="card">
+      <header class="head">
+        <div>
+          <h1 class="display title">To-Do</h1>
+        </div>
+        <button id="clearCompleted" class="pill">Limpiar ✓</button>
+      </header>
+
+      <form id="form" class="new" autocomplete="off">
+        <input id="task" class="input" type="text" placeholder="Escribe una tarea y presiona Enter…" />
+        <button class="btn">Añadir</button>
+      </form>
+
+      <ul id="list" class="list"></ul>
+      <p id="empty" class="empty">No hay tareas todavía ✨</p>
+
+      <footer class="foot">
+        <div id="count">0 pendientes</div>
+        <div style="display:flex; gap:.5rem;">
+          <button data-filter="all" class="pill">Todas</button>
+          <button data-filter="open" class="pill">Pendientes</button>
+          <button data-filter="done" class="pill">Hechas</button>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <template id="tpl-item">
+    <li class="item">
+      <input type="checkbox" class="check" />
+      <div class="label" contenteditable="true"></div>
+      <button data-act="delete" class="pill">✕</button>
+    </li>
+  </template>
+
+  <script>
+    const $ = (q, el=document) => el.querySelector(q);
+    const $$ = (q, el=document) => [...el.querySelectorAll(q)];
+    const STORE_KEY = 'todo.minimal.v1';
+    let state = { items: [], filter: 'all' };
+
+    const load = () => { try { state = JSON.parse(localStorage.getItem(STORE_KEY)) || state; } catch {} };
+    const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+
+    const form = $('#form'), input = $('#task'), list = $('#list'),
+          empty = $('#empty'), count = $('#count'),
+          clearCompleted = $('#clearCompleted'), tpl = $('#tpl-item'),
+          card = $('#card');
+
+    function render(){
+      list.innerHTML = '';
+      const items = state.items.filter(i => state.filter==='all' || (state.filter==='open' ? !i.done : i.done));
+      empty.style.display = items.length ? 'none' : 'block';
+
+      for(const item of items){
+        const node = tpl.content.firstElementChild.cloneNode(true);
+        const checkbox = $('.check', node), label = $('.label', node), del = $('[data-act="delete"]', node);
+        node.dataset.id = item.id; label.textContent = item.text; checkbox.checked = !!item.done; if(item.done) node.classList.add('done');
+        checkbox.addEventListener('change', () => toggle(item.id));
+        label.addEventListener('input', () => edit(item.id, label.textContent.trim()));
+        del.addEventListener('click', () => remove(item.id));
+        list.appendChild(node);
+      }
+
+      const remaining = state.items.filter(i => !i.done).length;
+      count.textContent = `${remaining} pendiente${remaining!==1?'s':''}`;
+      save();
+    }
+
+    function add(text){
+      const t = text.trim(); if(!t) return;
+      state.items.push({ id: crypto.randomUUID(), text: t, done: false });
+      input.value = '';
+      render();
+    }
+    const toggle = id => { const it = state.items.find(i=>i.id===id); if(it){ it.done = !it.done; render(); } };
+    const edit   = (id, text) => { const it = state.items.find(i=>i.id===id); if(it){ it.text = text; save(); } };
+    const remove = id => { state.items = state.items.filter(i=>i.id!==id); render(); };
+
+    $$("[data-filter]").forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        $$("[data-filter]").forEach(b=>b.setAttribute('aria-pressed','false'));
+        btn.setAttribute('aria-pressed','true');
+        state.filter = btn.dataset.filter;
+        render();
+      });
+    });
+    clearCompleted.addEventListener('click', ()=>{ state.items = state.items.filter(i=>!i.done); render(); });
+    form.addEventListener('submit', e=>{ e.preventDefault(); add(input.value); });
+
+    // --- Efecto gota + bobble SOLO al enfocar (una vez por enfoque) ---
+    function splashFrom(el){
+      const r = el.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const cx = r.left + r.width/2;
+      const cy = r.top + r.height/2;
+      card.style.setProperty('--x', `${cx - cardRect.left}px`);
+      card.style.setProperty('--y', `${cy - cardRect.top}px`);
+      card.classList.add('ripple','bobble');
+      const clear = () => {
+        card.classList.remove('ripple','bobble');
+        card.removeEventListener('animationend', clear);
+        card.removeEventListener('transitionend', clear);
+      };
+      card.addEventListener('animationend', clear);
+      card.addEventListener('transitionend', clear);
+    }
+    input.addEventListener('focus', ()=> splashFrom(input)); // ✅ solo en focus
+
+    load(); render();
+  </script>
+</body>
+</html>
